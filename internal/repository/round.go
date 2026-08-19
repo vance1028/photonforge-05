@@ -59,7 +59,12 @@ func changeCalibrationRun(ctx context.Context, q sqler, id string, status domain
 		return domain.ErrInvalidTransition
 	}
 	result, err := q.Exec(ctx, `UPDATE calibration_runs SET status=$1,version=version+1,started_at=CASE WHEN $1='running' THEN now() ELSE started_at END,completed_at=CASE WHEN $1='completed' THEN now() ELSE completed_at END
-		WHERE id=$2 AND version=$3 AND status=ANY($4)`, status, id, version, allowedFrom)
+		WHERE id=$2 AND version=$3 AND status=ANY($4)
+		AND ($1 <> 'completed' OR NOT EXISTS (
+			SELECT 1 FROM calibration_run_items bs
+			LEFT JOIN optical_readings r ON r.calibration_run_id=bs.calibration_run_id AND r.measurement_job_id=bs.measurement_job_id
+			WHERE bs.calibration_run_id=$2 AND (r.id IS NULL OR r.status='pending')
+		))`, status, id, version, allowedFrom)
 	if err != nil {
 		return fmt.Errorf("change case_recordBatch: %w", err)
 	}

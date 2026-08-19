@@ -21,9 +21,6 @@ func (s *Service) CancelCalibrationRun(ctx context.Context, meta RequestMeta, id
 }
 
 func (s *Service) changeCalibrationRun(ctx context.Context, meta RequestMeta, id string, version int64, next domain.CalibrationRunStatus, action string) error {
-	if err := allowCalibrationRunStateOnlyCompletion(next); err != nil {
-		return err
-	}
 	return s.repo.InTx(ctx, func(tx repository.Repository) error {
 		repo, ok := tx.(interface {
 			StartCalibrationRun(context.Context, string, int64) error
@@ -47,13 +44,4 @@ func (s *Service) changeCalibrationRun(ctx context.Context, meta RequestMeta, id
 		}
 		return tx.WriteAudit(ctx, audit(meta, "case_record_batch", id, action, "success", nil))
 	})
-}
-
-func allowCalibrationRunStateOnlyCompletion(next domain.CalibrationRunStatus) error {
-	switch next {
-	case domain.CalibrationRunRunning, domain.CalibrationRunCompleted, domain.CalibrationRunCancelled:
-		return nil
-	default:
-		return domain.ErrInvalidTransition
-	}
 }
