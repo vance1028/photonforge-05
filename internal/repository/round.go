@@ -58,6 +58,31 @@ func changeCalibrationRun(ctx context.Context, q sqler, id string, status domain
 	default:
 		return domain.ErrInvalidTransition
 	}
+	if status == domain.CalibrationRunCompleted {
+		// 完成门禁：批次内每项任务都必须存在已复核读数（reviewed_at 非空，
+		// 即 verified 或 rejected）。任一任务缺读数或读数仍 pending 都不得完成、
+		// 不得进入报告复核。校验与状态变更在同一条 UPDATE 中原子完成；任一条件
+		// 不满足则影响 0 行，返回 ErrConflict，事务回滚，不写入任何审计记录。
+		result, err := q.Exec(ctx, `UPDATE calibration_runs SET status='completed',version=version+1,completed_at=now()
+			WHERE id=$1 AND version=$2 AND status='running'
+			AND NOT EXISTS (
+				SELECT 1 FROM calibration_run_items i
+				WHERE i.calibration_run_id = $1
+				AND NOT EXISTS (
+					SELECT 1 FROM optical_readings r
+					WHERE r.measurement_job_id = i.measurement_job_id
+					AND r.calibration_run_id = $1
+					AND r.reviewed_at IS NOT NULL
+				)
+			)`, id, version)
+		if err != nil {
+			return fmt.Errorf("complete case_recordBatch: %w", err)
+		}
+		if result.RowsAffected() != 1 {
+			return domain.ErrConflict
+		}
+		return nil
+	}
 	result, err := q.Exec(ctx, `UPDATE calibration_runs SET status=$1,version=version+1,started_at=CASE WHEN $1='running' THEN now() ELSE started_at END,completed_at=CASE WHEN $1='completed' THEN now() ELSE completed_at END
 		WHERE id=$2 AND version=$3 AND status=ANY($4)`, status, id, version, allowedFrom)
 	if err != nil {
